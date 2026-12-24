@@ -1,6 +1,9 @@
+import io
 import os
+import socket
+import zipfile
 from functools import wraps
-from flask import Flask, request, render_template_string, send_from_directory, redirect, url_for, session
+from flask import Flask, request, render_template_string, send_from_directory, send_file, redirect, url_for, session
 
 app = Flask(__name__)
 app.secret_key = os.urandom(24)
@@ -43,13 +46,18 @@ MAIN_HTML = """
     <style>
         body { font-family: sans-serif; max-width: 600px; margin: 20px auto; padding: 0 15px; background: #121212; color: #eee; }
         .header { display: flex; justify-content: space-between; align-items: center; }
-        textarea { width: 100%; height: 120px; background: #1e1e1e; color: #fff; border: 1px solid #333; padding: 8px; box-sizing: border-box; border-radius: 4px; }
-        button { background: #2ea043; color: white; border: none; padding: 8px 14px; margin-top: 8px; cursor: pointer; border-radius: 4px; }
+        textarea { width: 100%; height: 110px; background: #1e1e1e; color: #fff; border: 1px solid #333; padding: 8px; box-sizing: border-box; border-radius: 4px; }
+        button { background: #2ea043; color: white; border: none; padding: 8px 14px; margin-top: 8px; cursor: pointer; border-radius: 4px; font-size: 14px; }
         .btn-sec { background: #30363d; margin-left: 6px; }
         .btn-del { background: #da3633; padding: 4px 10px; margin: 0; font-size: 13px; }
+        .dropzone { border: 2px dashed #333; border-radius: 6px; padding: 18px; text-align: center; background: #181818; transition: border-color 0.2s; }
+        .dropzone.dragover { border-color: #2ea043; background: #1c261e; }
+        .files-header { display: flex; justify-content: space-between; align-items: center; margin-top: 22px; }
+        .file-info { display: flex; flex-direction: column; overflow: hidden; }
+        .file-meta { font-size: 12px; color: #8b949e; margin-top: 2px; }
         a { color: #58a6ff; text-decoration: none; word-break: break-all; }
         ul { list-style: none; padding: 0; }
-        li { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #222; gap: 10px; }
+        li { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #222; gap: 10px; }
     </style>
 </head>
 <body>
@@ -66,22 +74,39 @@ MAIN_HTML = """
 
     <hr style="border-color:#333; margin: 20px 0;">
 
-    <form method="POST" action="/upload" enctype="multipart/form-data">
-        <input type="file" name="file" required><br>
-        <button type="submit">Upload File</button>
+    <form id="uploadForm" method="POST" action="/upload" enctype="multipart/form-data">
+        <div id="dropzone" class="dropzone">
+            <p style="margin: 0 0 10px 0; color: #8b949e;">Drag & drop files here or pick multiple files</p>
+            <input id="fileInput" type="file" name="files" multiple required>
+        </div>
+        <button type="submit">Upload Selected</button>
     </form>
 
-    <h3>Stored Files</h3>
+    <div class="files-header">
+        <h3 style="margin: 0;">Stored Files ({{ files|length }})</h3>
+        {% if files %}
+        <div>
+            <a href="/download-all"><button type="button" class="btn-sec" style="margin:0;">Download ZIP</button></a>
+            <form method="POST" action="/clear-all" style="display:inline;" onsubmit="return confirm('Delete all uploaded files?');">
+                <button type="submit" class="btn-del" style="padding: 8px 10px; margin-left: 4px;">Clear All</button>
+            </form>
+        </div>
+        {% endif %}
+    </div>
+
     <ul>
         {% for f in files %}
-            <li>
-                <a href="/files/{{ f }}">{{ f }}</a>
-                <form method="POST" action="/delete/{{ f }}" style="margin:0;">
-                    <button type="submit" class="btn-del">Delete</button>
-                </form>
-            </li>
+        <li>
+            <div class="file-info">
+                <a href="/files/{{ f.name }}">{{ f.name }}</a>
+                <span class="file-meta">{{ f.size }}</span>
+            </div>
+            <form method="POST" action="/delete/{{ f.name }}" style="margin:0;">
+                <button type="submit" class="btn-del">Delete</button>
+            </form>
+        </li>
         {% else %}
-            <li style="color:#8b949e;">No files uploaded yet.</li>
+        <li style="color:#8b949e;">No files uploaded yet.</li>
         {% endfor %}
     </ul>
 
@@ -92,10 +117,40 @@ MAIN_HTML = """
             navigator.clipboard.writeText(box.value);
             alert('Copied to clipboard!');
         }
+
+        const dz = document.getElementById('dropzone');
+        const fi = document.getElementById('fileInput');
+        dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+        dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+        dz.addEventListener('drop', e => {
+            e.preventDefault();
+            dz.classList.remove('dragover');
+            if (e.dataTransfer.files.length) {
+                fi.files = e.dataTransfer.files;
+                document.getElementById('uploadForm').submit();
+            }
+        });
     </script>
 </body>
 </html>
 """
+
+def format_size(size_bytes):
+    for unit in ['B', 'KB', 'MB', 'GB']:
+        if size_bytes < 1024:
+            return f"{size_bytes:.1f} {unit}" if unit != 'B' else f"{size_bytes} B"
+        size_bytes /= 1024
+    return f"{size_bytes:.1f} TB"
+
+def get_local_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
 
 def login_required(f):
     @wraps(f)
@@ -124,8 +179,15 @@ def logout():
 @login_required
 def index():
     note = open(NOTE_FILE).read() if os.path.exists(NOTE_FILE) else ""
-    files = sorted(os.listdir(UPLOAD_FOLDER))
-    return render_template_string(MAIN_HTML, note=note, files=files)
+    file_list = []
+    for name in sorted(os.listdir(UPLOAD_FOLDER)):
+        full_path = os.path.join(UPLOAD_FOLDER, name)
+        if os.path.isfile(full_path):
+            file_list.append({
+                'name': name,
+                'size': format_size(os.path.getsize(full_path))
+            })
+    return render_template_string(MAIN_HTML, note=note, files=file_list)
 
 @app.route('/note', methods=['POST'])
 @login_required
@@ -137,9 +199,30 @@ def save_note():
 @app.route('/upload', methods=['POST'])
 @login_required
 def upload_file():
-    file = request.files.get('file')
-    if file and file.filename:
-        file.save(os.path.join(UPLOAD_FOLDER, os.path.basename(file.filename)))
+    for file in request.files.getlist('files'):
+        if file and file.filename:
+            file.save(os.path.join(UPLOAD_FOLDER, os.path.basename(file.filename)))
+    return redirect(url_for('index'))
+
+@app.route('/download-all')
+@login_required
+def download_all():
+    memory_file = io.BytesIO()
+    with zipfile.ZipFile(memory_file, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for name in os.listdir(UPLOAD_FOLDER):
+            full_path = os.path.join(UPLOAD_FOLDER, name)
+            if os.path.isfile(full_path):
+                zf.write(full_path, arcname=name)
+    memory_file.seek(0)
+    return send_file(memory_file, download_name='wifidrop-files.zip', as_attachment=True)
+
+@app.route('/clear-all', methods=['POST'])
+@login_required
+def clear_all():
+    for name in os.listdir(UPLOAD_FOLDER):
+        full_path = os.path.join(UPLOAD_FOLDER, name)
+        if os.path.isfile(full_path):
+            os.remove(full_path)
     return redirect(url_for('index'))
 
 @app.route('/delete/<path:filename>', methods=['POST'])
@@ -156,4 +239,14 @@ def download_file(filename):
     return send_from_directory(UPLOAD_FOLDER, filename, as_attachment=True)
 
 if __name__ == '__main__':
+    local_ip = get_local_ip()
+    url = f"http://{local_ip}:8000"
+    print(f"\n[*] Termux Wi-Fi Drop running at: {url}  (PIN: {PIN})\n")
+    try:
+        import qrcode
+        qr = qrcode.QRCode(border=1)
+        qr.add_data(url)
+        qr.print_ascii(invert=True)
+    except ImportError:
+        pass
     app.run(host='0.0.0.0', port=8000)
