@@ -18,6 +18,8 @@ PIN = os.environ.get('WIFIDROP_PIN', '1234')
 UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), 'uploads')
 NOTE_FILE = os.path.join(os.path.dirname(__file__), 'notes.txt')
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.bmp'}
+VIDEO_EXTS = {'.mp4', '.webm', '.mov', '.mkv', '.ogg'}
 
 LOGIN_HTML = """
 <!DOCTYPE html>
@@ -63,7 +65,8 @@ MAIN_HTML = """
         .file-meta { font-size: 12px; color: #8b949e; margin-top: 2px; }
         a { color: #58a6ff; text-decoration: none; word-break: break-all; }
         ul { list-style: none; padding: 0; }
-        li { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid #222; gap: 10px; }
+        .preview-media { max-width: 100%; max-height: 300px; border-radius: 6px; margin-top: 8px; background: #000; }
+        li { display: flex; flex-direction: column; align-items: center; padding: 10px 0; border-bottom: 1px solid #222; gap: 10px; }
     </style>
 </head>
 <body>
@@ -103,13 +106,20 @@ MAIN_HTML = """
     <ul>
         {% for f in files %}
         <li>
-            <div class="file-info">
-                <a href="/files/{{ f.name }}">{{ f.name }}</a>
-                <span class="file-meta">{{ f.size }}</span>
+            <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
+                <div class="file-info">
+                    <a href="/preview/{{ f.name }}" target="_blank">{{ f.name }}</a>
+                    <span class="file-meta">{{ f.size }}</span>
+                </div>
+                <div style="display:flex; gap:6px;">
+                    <a href="/files/{{ f.name }}"><button type="button" style="padding:4px 10px; margin:0; font-size:13px;">Download</button></a>
+                    <form method="POST" action="/delete/{{ f.name }}" style="margin:0;">
+                        <button type="submit" class="btn-del">Delete</button>
+                    </form>
+                </div>
             </div>
-            <form method="POST" action="/delete/{{ f.name }}" style="margin:0;">
-                <button type="submit" class="btn-del">Delete</button>
-            </form>
+            {% if f.kind == 'image' %}<img src="/preview/{{ f.name }}" class="preview-media" loading="lazy">{% endif %}
+            {% if f.kind == 'video' %}<video src="/preview/{{ f.name }}" controls preload="metadata" class="preview-media"></video>{% endif %}
         </li>
         {% else %}
         <li style="color:#8b949e;">No files uploaded yet.</li>
@@ -191,7 +201,7 @@ def index():
         if os.path.isfile(full_path):
             file_list.append({
                 'name': name,
-                'size': format_size(os.path.getsize(full_path))
+                'size': format_size(os.path.getsize(full_path)), 'kind': ('image' if os.path.splitext(name)[1].lower() in IMAGE_EXTS else ('video' if os.path.splitext(name)[1].lower() in VIDEO_EXTS else 'other'))
             })
     return render_template_string(MAIN_HTML, note=note, files=file_list)
 
@@ -238,6 +248,11 @@ def delete_file(filename):
     if os.path.exists(target):
         os.remove(target)
     return redirect(url_for('index'))
+
+@app.route('/preview/<path:filename>')
+@login_required
+def preview_file(filename):
+    return send_from_directory(UPLOAD_FOLDER, filename, as_attachment=False)
 
 @app.route('/files/<path:filename>')
 @login_required
