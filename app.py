@@ -20,12 +20,14 @@ NOTE_FILE = os.path.join(os.path.dirname(__file__), 'notes.txt')
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.bmp'}
 VIDEO_EXTS = {'.mp4', '.webm', '.mov', '.mkv', '.ogg'}
+AUDIO_EXTS = {'.mp3', '.wav', '.m4a', '.aac', '.flac', '.opus'}
 
 LOGIN_HTML = """
 <!DOCTYPE html>
 <html>
 <head>
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%27http://w3.org viewBox=%270 0 100 100%27><rect width=%27100%27 height=%27100%27 rx=%2720%27 fill=%27%232ea043%27/><text y=%27.9em%27 font-size=%2775%27 x=%2712%27>📡</text></svg>">
     <title>Login - Termux Wi-Fi Drop</title>
     <style>
         body { font-family: sans-serif; max-width: 350px; margin: 80px auto; padding: 0 15px; background: #121212; color: #eee; text-align: center; }
@@ -50,6 +52,7 @@ MAIN_HTML = """
 <html>
 <head>
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%27http://w3.org viewBox=%270 0 100 100%27><rect width=%27100%27 height=%27100%27 rx=%2720%27 fill=%27%232ea043%27/><text y=%27.9em%27 font-size=%2775%27 x=%2712%27>📡</text></svg>">
     <title>Termux Wi-Fi Drop</title>
     <style>
         body { font-family: sans-serif; max-width: 600px; margin: 20px auto; padding: 0 15px; background: #121212; color: #eee; }
@@ -66,6 +69,9 @@ MAIN_HTML = """
         a { color: #58a6ff; text-decoration: none; word-break: break-all; }
         ul { list-style: none; padding: 0; }
         .preview-media { max-width: 100%; max-height: 300px; border-radius: 6px; margin-top: 8px; background: #000; }
+        .preview-audio { width: 100%; margin-top: 8px; height: 38px; }
+        .progress-wrap { display: none; margin-top: 10px; background: #1e1e1e; border-radius: 6px; overflow: hidden; border: 1px solid #333; }
+        .progress-bar { height: 22px; width: 0%; background: #2ea043; color: #fff; font-size: 12px; font-weight: bold; line-height: 22px; text-align: center; transition: width 0.1s; }
         li { display: flex; flex-direction: column; align-items: center; padding: 10px 0; border-bottom: 1px solid #222; gap: 10px; }
     </style>
 </head>
@@ -88,7 +94,10 @@ MAIN_HTML = """
             <p style="margin: 0 0 10px 0; color: #8b949e;">Drag & drop files here or pick multiple files</p>
             <input id="fileInput" type="file" name="files" multiple required>
         </div>
-        <button type="submit">Upload Selected</button>
+        <button type="submit" id="uploadBtn">Upload Selected</button>
+        <div id="progressWrap" class="progress-wrap">
+            <div id="progressBar" class="progress-bar">0%</div>
+        </div>
     </form>
 
     <div class="files-header">
@@ -120,6 +129,7 @@ MAIN_HTML = """
             </div>
             {% if f.kind == 'image' %}<img src="/preview/{{ f.name }}" class="preview-media" loading="lazy">{% endif %}
             {% if f.kind == 'video' %}<video src="/preview/{{ f.name }}" controls preload="metadata" class="preview-media"></video>{% endif %}
+            {% if f.kind == 'audio' %}<audio src="/preview/{{ f.name }}" controls preload="metadata" class="preview-audio"></audio>{% endif %}
         </li>
         {% else %}
         <li style="color:#8b949e;">No files uploaded yet.</li>
@@ -138,12 +148,42 @@ MAIN_HTML = """
         const fi = document.getElementById('fileInput');
         dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
         dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+        function uploadWithProgress() {
+            if (!fi.files.length) return;
+            const formData = new FormData();
+            for (const file of fi.files) formData.append('files', file);
+            const wrap = document.getElementById('progressWrap');
+            const bar = document.getElementById('progressBar');
+            const btn = document.getElementById('uploadBtn');
+            wrap.style.display = 'block';
+            btn.disabled = true;
+            btn.textContent = 'Uploading...';
+
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', '/upload', true);
+            xhr.upload.onprogress = e => {
+                if (e.lengthComputable) {
+                    const pct = Math.round((e.loaded / e.total) * 100);
+                    bar.style.width = pct + '%';
+                    bar.textContent = pct + '%';
+                }
+            };
+            xhr.onload = () => location.reload();
+            xhr.onerror = () => { alert('Upload failed'); btn.disabled = false; btn.textContent = 'Upload Selected'; };
+            xhr.send(formData);
+        }
+
+        document.getElementById('uploadForm').addEventListener('submit', e => {
+            e.preventDefault();
+            uploadWithProgress();
+        });
+
         dz.addEventListener('drop', e => {
             e.preventDefault();
             dz.classList.remove('dragover');
             if (e.dataTransfer.files.length) {
                 fi.files = e.dataTransfer.files;
-                document.getElementById('uploadForm').submit();
+                uploadWithProgress();
             }
         });
     </script>
@@ -201,7 +241,7 @@ def index():
         if os.path.isfile(full_path):
             file_list.append({
                 'name': name,
-                'size': format_size(os.path.getsize(full_path)), 'kind': ('image' if os.path.splitext(name)[1].lower() in IMAGE_EXTS else ('video' if os.path.splitext(name)[1].lower() in VIDEO_EXTS else 'other'))
+                'size': format_size(os.path.getsize(full_path)), 'kind': ('image' if os.path.splitext(name)[1].lower() in IMAGE_EXTS else ('video' if os.path.splitext(name)[1].lower() in VIDEO_EXTS else ('audio' if os.path.splitext(name)[1].lower() in AUDIO_EXTS else 'other')))
             })
     return render_template_string(MAIN_HTML, note=note, files=file_list)
 
