@@ -5,3 +5,4 @@ uploads/
 notes/
 *.log
 .DS_Store
+.env

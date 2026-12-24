@@ -7,7 +7,13 @@ from flask import Flask, request, render_template_string, send_from_directory, s
 
 app = Flask(__name__)
 app.secret_key = os.urandom(24)
-PIN = "1234"  # Change this to your preferred PIN
+env_file = os.path.join(os.path.dirname(__file__), '.env')
+if os.path.exists(env_file):
+    with open(env_file) as ef:
+        for line in ef:
+            if line.strip().startswith('WIFIDROP_PIN='):
+                os.environ['WIFIDROP_PIN'] = line.strip().split('=', 1)[1].strip('"'')
+PIN = os.environ.get('WIFIDROP_PIN', '1234')
 
 UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), 'uploads')
 NOTE_FILE = os.path.join(os.path.dirname(__file__), 'notes.txt')
