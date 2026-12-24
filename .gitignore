@@ -1,0 +1,5 @@
+uploads/*
+!uploads/.gitkeep
+notes.txt
+__pycache__/
+*.pyc
