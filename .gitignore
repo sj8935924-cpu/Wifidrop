@@ -1,3 +1,7 @@
 uploads/
 notes.txt
 __pycache__/
+uploads/
+notes/
+*.log
+.DS_Store
