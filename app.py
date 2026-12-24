@@ -11,8 +11,8 @@ env_file = os.path.join(os.path.dirname(__file__), '.env')
 if os.path.exists(env_file):
     with open(env_file) as ef:
         for line in ef:
-            if line.strip().startswith('WIFIDROP_PIN='):
-                os.environ['WIFIDROP_PIN'] = line.strip().split('=', 1)[1].strip('"'')
+                os.environ['WIFIDROP_PIN'] = line.strip().split('=', 1)[1].strip('"\'')
+                os.environ['WIFIDROP_PIN'] = line.strip().split('=', 1)[1].strip('"\'')
 PIN = os.environ.get('WIFIDROP_PIN', '1234')
 
 UPLOAD_FOLDER = os.path.join(os.path.dirname(__file__), 'uploads')
